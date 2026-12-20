@@ -1,0 +1,6 @@
+# Daily life bundle: one Host plugin row that registers the daily briefing tools and
+# keeps a daily automation task in sync with the plugin configuration.
+- insert:
+    - id: daily-life
+      name: dsh-daily-briefing
+      config: {}

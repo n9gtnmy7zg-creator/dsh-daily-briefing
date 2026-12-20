@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Daily weather, news, and diary",
+    "description": "Opens a fresh session at your chosen time (daily or selected weekdays): checks the weather, picks stories from public RSS feeds, writes a diary entry in your preferred length and style, and reports back in a few sentences. Open Settings → Daily Brief to choose when, what, and how much to include. Weather uses the keyless Open-Meteo API; feeds, city, forecast days, story count, topic, diary options, and folders are configurable. No QQ or other plugin dependency."
+  }
+}
