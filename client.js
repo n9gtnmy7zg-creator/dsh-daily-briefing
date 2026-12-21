@@ -8,7 +8,6 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useState } = React;
 
     const API = "/dsh-daily-briefing/api";
-    const CSS_ID = "dsh-daily-briefing/settings.css";
     const CSS = [
       ".dll{display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);height:100%;max-height:min(100%, calc(100vh - 88px));min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;padding-right:8px;box-sizing:border-box}",
       ".dll::-webkit-scrollbar{width:10px}",
@@ -36,13 +35,10 @@ window.__ModuleLoader__.load({
       ".dll .grow{flex:1;min-width:160px}",
     ].join("");
 
-    function ensureStyle() {
-      if (typeof document === "undefined") return;
-      if (document.getElementById(CSS_ID)) return;
-      const style = document.createElement("style");
-      style.id = CSS_ID;
-      style.textContent = CSS;
-      document.head.appendChild(style);
+    function shell(...children) {
+      // Render the style element inside the component instead of touching
+      // document.head, so unmounting this plugin removes all of its DOM.
+      return h("div", { className: "dll" }, h("style", null, CSS), ...children);
     }
 
     function row(label, hint, control) {
@@ -85,22 +81,26 @@ window.__ModuleLoader__.load({
         setDirty(false);
       }, []);
 
-      const load = useCallback(async () => {
+      const load = useCallback(async (attempts = 1) => {
         setErr("");
-        try {
-          const res = await fetch(API + "/state", { credentials: "same-origin" });
-          const json = await res.json();
-          if (!json.ok) throw new Error(json.error || "加载失败");
-          applyData(json);
-          return true;
-        } catch (error) {
-          setErr(String(error && error.message ? error.message : error));
-          return false;
+        let lastError = null;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 450));
+          try {
+            const res = await fetch(API + "/state", { credentials: "same-origin" });
+            const json = await res.json();
+            if (!json.ok) throw new Error(json.error || "加载失败");
+            applyData(json);
+            return true;
+          } catch (error) {
+            lastError = error;
+          }
         }
+        setErr(String(lastError && lastError.message ? lastError.message : lastError));
+        return false;
       }, [applyData]);
 
       useEffect(() => {
-        ensureStyle();
         load();
       }, [load]);
 
@@ -158,11 +158,11 @@ window.__ModuleLoader__.load({
           });
           const json = await res.json();
           if (!json.ok) throw new Error(json.error || "保存失败");
-          setMsg(json.message || "已保存，设置会立即生效。");
           setDirty(false);
-          // Let the Host reconcile the plugin, then refresh the schedule status.
-          await new Promise((resolve) => setTimeout(resolve, 500));
-          await load();
+          // Config edits restart the plugin; retry briefly until the new
+          // instance's settings route and schedule status are back.
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await load(12);
           setMsg(json.message || "已保存，设置会立即生效。");
         } catch (error) {
           setErr(String(error && error.message ? error.message : error));
@@ -172,12 +172,12 @@ window.__ModuleLoader__.load({
       };
 
       if (err && !form) {
-        return h("div", { className: "dll" },
+        return shell(
           h("h2", null, "每日简报"),
           h("div", { className: "err" }, err),
-          h("div", null, h("button", { onClick: load }, "重试")));
+          h("div", null, h("button", { onClick: () => load() }, "重试")));
       }
-      if (!form) return h("div", { className: "dll" }, h("h2", null, "每日简报"), h("p", { className: "sub" }, "加载中…"));
+      if (!form) return shell(h("h2", null, "每日简报"), h("p", { className: "sub" }, "加载中…"));
 
       const weekdays = (data && data.options && data.options.weekdays) || [
         { value: 1, label: "周一" }, { value: 2, label: "周二" }, { value: 3, label: "周三" },
@@ -197,7 +197,7 @@ window.__ModuleLoader__.load({
       ];
       const schedule = (data && data.schedule) || { status: "正在检查定时任务…", error: "" };
 
-      return h("div", { className: "dll" },
+      return shell(
         h("div", null,
           h("h2", null, "每日简报"),
           h("p", { className: "sub" }, "决定它什么时候做、做什么、做多少。保存后会自动更新定时任务，也会让下面的工具立刻按新设置工作。")),
@@ -241,7 +241,7 @@ window.__ModuleLoader__.load({
             type: "text", value: form.city, disabled: !form.weatherEnabled,
             onChange: (e) => set("city", e.target.value),
           })),
-          row("预报天数", "1–7 天", h("input", {
+          row("预报天数", "1–7 天（含今天）", h("input", {
             type: "number", min: 1, max: 7, value: form.weatherDays, disabled: !form.weatherEnabled,
             onChange: (e) => set("weatherDays", e.target.value),
           }))),
@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
             onChange: (e) => set("newsCount", e.target.value),
           })),
           row("默认话题", "可选关键词；留空表示不限话题", h("input", {
-            type: "text", value: form.newsTopic, placeholder: "例如 AI、科技、国际", disabled: !form.newsEnabled,
+            type: "text", value: form.newsTopic, placeholder: "例如 AI、科技、国际", maxLength: 60, disabled: !form.newsEnabled,
             onChange: (e) => set("newsTopic", e.target.value),
           })),
           row("新闻源", "每行一个 RSS/Atom 地址；失败的源会自动跳过；留空则使用默认的四个源",
@@ -290,7 +290,8 @@ window.__ModuleLoader__.load({
               type: "text", value: form.workspaceDir, placeholder: "留空自动选择",
               onChange: (e) => set("workspaceDir", e.target.value),
             })),
-          row("日记目录", "留空使用 DSH 数据目录下的 daily-life/diary",
+          row("日记目录", "留空使用 DSH 数据目录下的 daily-life/diary"
+            + (data && data.effective && data.effective.diaryDir ? `（当前：${data.effective.diaryDir}）` : ""),
             h("input", {
               type: "text", value: form.diaryDir, placeholder: "留空自动选择",
               onChange: (e) => set("diaryDir", e.target.value),
@@ -306,7 +307,6 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      ensureStyle();
       ctx.effect(
         () => ctx.slots.inject("settings.section", () => ctx.slots.register({
           name: "settings.section",
