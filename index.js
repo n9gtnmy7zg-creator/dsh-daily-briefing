@@ -48,7 +48,7 @@ export const Config = z.object({
   timezone: z.string().default('').description('IANA 时区（如 Asia/Shanghai）；留空则使用系统时区'),
   scheduleDays: z.array(z.number()).default(ALL_WEEKDAYS).description('每周哪几天执行（1=周一 … 7=周日）；七天全选就是每天'),
   weatherEnabled: z.boolean().default(true).description('每日简报是否包含天气'),
-  weatherDays: z.number().step(1).min(1).max(7).default(3).description('天气预报查询未来几天（1–7）'),
+  weatherDays: z.number().step(1).min(1).max(7).default(3).description('天气预报查询天数（1–7，含今天）'),
   newsEnabled: z.boolean().default(true).description('每日简报是否包含新闻'),
   newsCount: z.number().step(1).min(1).max(12).default(5).description('每次简报挑选的新闻条数（1–12）'),
   newsTopic: z.string().default('').description('默认新闻话题/关键词；留空则不限话题'),
@@ -415,7 +415,7 @@ function buildTaskPrompt(config) {
   ];
   let step = 1;
   if (config.weatherEnabled) {
-    lines.push(`${step}. 查看天气：调用 daily_life_weather（默认城市是 ${config.city}，返回未来 ${config.weatherDays} 天预报）。`);
+    lines.push(`${step}. 查看天气：调用 daily_life_weather（默认城市是 ${config.city}，返回未来 ${config.weatherDays} 天（含今天）的预报）。`);
     step += 1;
   }
   if (config.newsEnabled) {
@@ -451,14 +451,14 @@ function createTools(ctx, config) {
 
   register({
     name: 'daily_life_weather',
-    description: `查看每天的天气：实况、体感温度、湿度、风速，以及未来 ${config.weatherDays} 天的天气预报。使用插件配置的城市，也可以临时指定城市。数据来自 Open-Meteo，不需要 API Key。`,
+    description: `查看每天的天气：实况、体感温度、湿度、风速，以及未来 ${config.weatherDays} 天（含今天）的天气预报。使用插件配置的城市，也可以临时指定城市。数据来自 Open-Meteo，不需要 API Key。`,
     parameters: {
       city: { type: 'string', description: '可选：临时查询另一个城市；不传则使用插件配置的城市' },
     },
     output: { schema: { type: 'string' }, render: textOutput },
     timeoutMs: 30000,
     async execute(args, exec) {
-      const city = String(args.city ?? config.city ?? '').trim();
+      const city = String(args.city ?? '').trim() || config.city;
       if (!city) return '没有配置城市。请让用户在插件配置里填写 city。';
       const timeout = toolTimeout(exec?.signal, 25000);
       try {
@@ -515,6 +515,10 @@ function createTools(ctx, config) {
       const date = String(args.date ?? '').trim() || todayInZone(config.timezone);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         return '日期格式不对，需要 YYYY-MM-DD，例如 2026-12-20。';
+      }
+      const parsedDate = new Date(`${date}T00:00:00Z`);
+      if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) {
+        return '日期不存在，请使用 YYYY-MM-DD 格式的真实日期，例如 2026-12-20。';
       }
       try {
         await mkdir(config.diaryDir, { recursive: true });
@@ -642,23 +646,123 @@ function resolveTargetCreate(sctx, config) {
   return targetCreate;
 }
 
-const CONFIG_KEYS = [
-  'city', 'time', 'timezone', 'scheduleDays',
-  'weatherEnabled', 'weatherDays',
-  'newsEnabled', 'newsCount', 'newsTopic', 'feeds',
-  'writeDiary', 'diaryLength', 'diaryStyle',
-  'diaryDir', 'workspaceDir', 'autoSchedule',
-];
+function editableConfig(config, raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    city: config.city,
+    time: config.time,
+    timezone: typeof source.timezone === 'string' ? source.timezone.trim() : '',
+    scheduleDays: config.scheduleDays.slice(),
+    weatherEnabled: config.weatherEnabled,
+    weatherDays: config.weatherDays,
+    newsEnabled: config.newsEnabled,
+    newsCount: config.newsCount,
+    newsTopic: config.newsTopic,
+    feeds: Array.isArray(source.feeds)
+      ? source.feeds.map((item) => String(item).trim()).filter(Boolean)
+      : config.feeds.slice(),
+    writeDiary: config.writeDiary,
+    diaryLength: config.diaryLength,
+    diaryStyle: config.diaryStyle,
+    diaryDir: typeof source.diaryDir === 'string' ? source.diaryDir.trim() : '',
+    workspaceDir: typeof source.workspaceDir === 'string' ? source.workspaceDir.trim() : '',
+    autoSchedule: config.autoSchedule,
+  };
+}
 
-function pickConfigInput(input) {
+function validateConfigInput(input, baseConfig) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { error: '请求内容必须是配置对象' };
+  }
   const out = {};
-  if (!input || typeof input !== 'object') return out;
-  for (const key of CONFIG_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(input, key) && input[key] !== undefined) {
+  const has = (key) => Object.prototype.hasOwnProperty.call(input, key);
+
+  if (has('time')) {
+    const time = normalizeTime(input.time);
+    if (!time) return { error: '执行时间格式应为 HH:mm，例如 07:30' };
+    out.time = time;
+  }
+  if (has('timezone')) {
+    const timezone = String(input.timezone ?? '').trim();
+    if (timezone && !isValidTimeZone(timezone)) {
+      return { error: `时区无效：${timezone}。请填写 IANA 时区（如 Asia/Shanghai），或留空跟随系统。` };
+    }
+    out.timezone = timezone;
+  }
+  if (has('scheduleDays')) {
+    if (!Array.isArray(input.scheduleDays) || input.scheduleDays.length === 0) {
+      return { error: '至少选择一个执行日' };
+    }
+    const days = input.scheduleDays.map((item) => Math.trunc(Number(item)));
+    if (days.some((day) => !(day >= 1 && day <= 7))) {
+      return { error: '执行日只能是 1–7（1=周一 … 7=周日）' };
+    }
+    out.scheduleDays = [...new Set(days)].sort((a, b) => a - b);
+  }
+  for (const key of ['weatherEnabled', 'newsEnabled', 'writeDiary', 'autoSchedule']) {
+    if (has(key)) {
+      if (typeof input[key] !== 'boolean') return { error: `${key} 必须是 true 或 false` };
       out[key] = input[key];
     }
   }
-  return out;
+  if (has('weatherDays')) {
+    const n = Number(input.weatherDays);
+    if (!Number.isInteger(n) || n < 1 || n > 7) return { error: '天气预报天数必须是 1–7 的整数' };
+    out.weatherDays = n;
+  }
+  if (has('newsCount')) {
+    const n = Number(input.newsCount);
+    if (!Number.isInteger(n) || n < 1 || n > 12) return { error: '新闻条数必须是 1–12 的整数' };
+    out.newsCount = n;
+  }
+  if (has('city')) {
+    const city = String(input.city ?? '').trim();
+    const weatherOn = has('weatherEnabled') ? input.weatherEnabled : baseConfig.weatherEnabled;
+    if (!city && weatherOn) return { error: '开启天气时城市不能为空' };
+    out.city = city;
+  }
+  if (has('newsTopic')) {
+    const topic = String(input.newsTopic ?? '').trim();
+    if (topic.length > 60) return { error: '默认话题最多 60 个字符' };
+    out.newsTopic = topic;
+  }
+  if (has('diaryLength')) {
+    if (!Object.prototype.hasOwnProperty.call(DIARY_LENGTHS, input.diaryLength)) {
+      return { error: '日记长度无效' };
+    }
+    out.diaryLength = input.diaryLength;
+  }
+  if (has('diaryStyle')) {
+    if (!Object.prototype.hasOwnProperty.call(DIARY_STYLES, input.diaryStyle)) {
+      return { error: '日记风格无效' };
+    }
+    out.diaryStyle = input.diaryStyle;
+  }
+  if (has('diaryDir')) {
+    const dir = String(input.diaryDir ?? '').trim();
+    if (dir.length > 1000) return { error: '日记目录过长' };
+    out.diaryDir = dir;
+  }
+  if (has('workspaceDir')) {
+    const dir = String(input.workspaceDir ?? '').trim();
+    if (dir.length > 1000) return { error: '工作区目录过长' };
+    out.workspaceDir = dir;
+  }
+  if (has('feeds')) {
+    if (!Array.isArray(input.feeds)) return { error: '新闻源必须是地址列表' };
+    const feeds = input.feeds.map((item) => String(item ?? '').trim()).filter(Boolean);
+    for (const feed of feeds) {
+      let url;
+      try {
+        url = new URL(feed);
+      } catch {
+        return { error: `新闻源地址无效：${feed}` };
+      }
+      if (!/^https?:$/.test(url.protocol)) return { error: `新闻源只支持 http/https：${feed}` };
+    }
+    out.feeds = feeds;
+  }
+  return { value: out };
 }
 
 function writeJsonResponse(res, status, body) {
@@ -690,7 +794,7 @@ async function readJsonBody(req) {
   return text ? JSON.parse(text) : {};
 }
 
-function registerSettingsRoutes(ctx, config, state) {
+function registerSettingsRoutes(ctx, config, state, rawConfig) {
   if (typeof ctx.inject !== 'function') return;
   ctx.inject(['webServer'], (sctx) => {
     sctx.effect(() => {
@@ -717,7 +821,12 @@ function registerSettingsRoutes(ctx, config, state) {
         if (!requestIsTrusted(req)) return writeJsonResponse(res, 403, { ok: false, error: '不受信任的访问来源' });
         writeJsonResponse(res, 200, {
           ok: true,
-          config: { ...config },
+          config: editableConfig(config, rawConfig),
+          effective: {
+            timezone: config.timezone,
+            diaryDir: config.diaryDir,
+            workspaceDir: config.workspaceDir,
+          },
           schedule: { status: state.scheduleStatus, error: state.scheduleError },
           today: todayInZone(config.timezone),
           timingLabel: scheduleLabel(config),
@@ -733,7 +842,11 @@ function registerSettingsRoutes(ctx, config, state) {
         if (req.method !== 'POST') return writeJsonResponse(res, 405, { ok: false, error: 'method_not_allowed' });
         if (!requestIsTrusted(req)) return writeJsonResponse(res, 403, { ok: false, error: '不受信任的访问来源' });
         const body = await readJsonBody(req);
-        const next = normalizeConfig({ ...config, ...pickConfigInput(body) });
+        const checked = validateConfigInput(body, config);
+        if (checked.error) return writeJsonResponse(res, 400, { ok: false, error: checked.error });
+        const rawBase = rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
+        const mergedRaw = { ...rawBase, ...checked.value };
+        const next = normalizeConfig(mergedRaw);
         const editor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined;
         let entry = ctx.fiber?.entry;
         if (!entry && typeof editor?.entries === 'function') {
@@ -744,8 +857,9 @@ function registerSettingsRoutes(ctx, config, state) {
         if (!editor || typeof editor.edit !== 'function' || !entry) {
           return writeJsonResponse(res, 503, { ok: false, error: '当前 DSH 没有提供配置写入服务，无法从设置页保存。请直接修改插件配置。' });
         }
-        await editor.edit(entry, () => ({ ...next }));
-        writeJsonResponse(res, 200, { ok: true, config: next, message: '已保存，正在按新设置更新定时任务。' });
+        const stored = editableConfig(next, mergedRaw);
+        await editor.edit(entry, () => ({ ...stored }));
+        writeJsonResponse(res, 200, { ok: true, config: stored, message: '已保存，正在按新设置更新定时任务。' });
       });
 
       return () => {
@@ -758,7 +872,8 @@ function registerSettingsRoutes(ctx, config, state) {
 }
 
 export function apply(ctx, rawConfig) {
-  const config = normalizeConfig(rawConfig);
+  const raw = rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
+  const config = normalizeConfig(raw);
   const state = createTools(ctx, config);
 
   const hasSchedule = typeof ctx.get === 'function' && Boolean(ctx.get('schedule'));
@@ -768,11 +883,12 @@ export function apply(ctx, rawConfig) {
     state.scheduleStatus = '等待会话创建服务（sessionController）就绪，就绪后会自动创建定时任务…';
   }
 
-  if (hasSchedule) {
-    // Creating a `new` task needs the Host's sessionController, which may
-    // register slightly after the schedule service during startup. Wait for
-    // both services instead of failing once and leaving the task uncreated.
-    const services = config.autoSchedule ? ['schedule', 'sessionController'] : ['schedule'];
+  // Creating a `new` task needs the Host's sessionController, which may
+  // register slightly after the schedule service during startup. Wait for
+  // both services instead of failing once and leaving the task uncreated.
+  // Do not gate on the current detection: either service may appear later.
+  const services = config.autoSchedule ? ['schedule', 'sessionController'] : ['schedule'];
+  if (typeof ctx.inject === 'function') {
     ctx.inject(services, (sctx) => {
       sctx.effect(() => {
         const schedule = sctx.schedule ?? sctx.get?.('schedule');
@@ -793,7 +909,7 @@ export function apply(ctx, rawConfig) {
     });
   }
 
-  registerSettingsRoutes(ctx, config, state);
+  registerSettingsRoutes(ctx, config, state, raw);
 
   ctx.logger?.info?.(`[daily-life] 已加载：${config.city} · ${scheduleLabel(config)} · ${config.feeds.length} 个新闻源`);
 }
