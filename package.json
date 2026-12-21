@@ -1,6 +1,6 @@
 {
   "name": "dsh-daily-briefing",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Daily weather, RSS news, and a diary: a configurable daily briefing session for DeepSeek Harness.",
   "license": "MIT",
@@ -57,6 +57,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ]
 }
