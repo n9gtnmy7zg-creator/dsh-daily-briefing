@@ -21,10 +21,10 @@
 1. 在 DSH 的 **插件管理** 里安装 GitHub Release 里打包好的 `.tgz` 文件，或在 DSH 里执行：
 
    ```bash
-   dsh plugin add https://github.com/n9gtnmy7zg-creator/dsh-daily-briefing/releases/download/v0.2.0/dsh-daily-briefing-0.2.0.tgz
+   dsh plugin add https://github.com/n9gtnmy7zg-creator/dsh-daily-briefing/releases/download/v0.2.1/dsh-daily-briefing-0.2.1.tgz
    ```
 
-   也可以先下载 Release 附件 `dsh-daily-briefing-0.2.0.tgz`，再从本地文件安装。
+   也可以先下载 Release 附件 `dsh-daily-briefing-0.2.1.tgz`，再从本地文件安装。
 2. 安装后在插件列表里确认「每日天气新闻日记」已启用；启用后会自动创建或更新定时任务。
 3. 打开 **设置 → 每日简报**，按自己的习惯选择执行时间、星期、城市、天气/新闻开关、新闻条数、日记长度与风格等。
 4. 本地开发时也可以尝试直接安装插件目录；如果该目录不在当前 DSH profile 的 `node_modules` 里，可能提示找不到 `@deepseek-ai/dsh-tools` 或其他 DSH 内建依赖，此时请改用上面的 `.tgz` 安装方式。
@@ -41,7 +41,7 @@
 - **日记**：是否写当天日记、长度、风格。
 - **高级**：每日新会话所在的工作区目录、日记保存目录。
 
-保存后插件会自动重载，并按新设置更新定时任务。
+保存后插件会自动重载，并按新设置更新定时任务。时间格式、时区、执行日、天数、新闻源地址等输入有误时会直接提示，不会悄悄改成别的值。
 
 ## 配置
 
