@@ -796,10 +796,13 @@ async function readJsonBody(req) {
 
 function registerSettingsRoutes(ctx, config, state, rawConfig) {
   if (typeof ctx.inject !== 'function') return;
-  ctx.inject(['webServer'], (sctx) => {
+  // Use the composition's DSH connection admission (Host/Origin fence plus
+  // browser/API credential) before any settings read or write.
+  ctx.inject(['webServer', 'connection'], (sctx) => {
     sctx.effect(() => {
       const webServer = sctx.webServer ?? sctx.get?.('webServer');
-      if (!webServer || typeof webServer.register !== 'function') return undefined;
+      const connection = sctx.connection ?? sctx.get?.('connection');
+      if (!webServer || typeof webServer.register !== 'function' || typeof connection?.requestRejection !== 'function') return undefined;
       const disposers = [];
       const register = (path, handler) => {
         const dispose = webServer.register({
@@ -807,6 +810,13 @@ function registerSettingsRoutes(ctx, config, state, rawConfig) {
           path,
           handler: async (req, res) => {
             try {
+              const rejection = connection.requestRejection(req);
+              if (rejection !== undefined) {
+                res.statusCode = rejection;
+                res.setHeader('content-type', 'text/plain; charset=utf-8');
+                res.end(rejection === 401 ? 'unauthorized' : 'forbidden');
+                return;
+              }
               await handler(req, res);
             } catch (error) {
               try { writeJsonResponse(res, 500, { ok: false, error: String(error?.message ?? error) }); } catch { /* response already sent */ }
