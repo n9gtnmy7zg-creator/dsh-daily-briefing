@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 — 2026-12-23
+
+- Settings HTTP routes now require DSH `connection` admission (`connection.requestRejection`), covering the Host/Origin fence and browser/API session authentication. Unauthenticated requests receive 401/403 before any config read or write.
+
 ## 0.2.1 — 2026-12-21
 
 - 设置页保存改为完整校验：时间、时区、执行日、天气预报天数、新闻条数/话题、日记长度/风格、新闻源地址等无效时会明确提示，不再静默修正。
