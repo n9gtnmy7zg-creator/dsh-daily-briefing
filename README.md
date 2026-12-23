@@ -21,7 +21,7 @@
 1. 在 DSH 的 **插件管理** 里安装 GitHub Release 里打包好的 `.tgz` 文件，或在 DSH 里执行：
 
    ```bash
-   dsh plugin add https://github.com/n9gtnmy7zg-creator/dsh-daily-briefing/releases/download/v0.2.1/dsh-daily-briefing-0.2.1.tgz
+   dsh plugin add https://github.com/n9gtnmy7zg-creator/dsh-daily-briefing/releases/download/v0.2.2/dsh-daily-briefing-0.2.1.tgz
    ```
 
    也可以先下载 Release 附件 `dsh-daily-briefing-0.2.1.tgz`，再从本地文件安装。
